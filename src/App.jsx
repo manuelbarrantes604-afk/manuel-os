@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
 import AgendaView from './components/AgendaView';
 import NotesView from './components/NotesView';
+import StoryView from './components/StoryView';
 import { useAgenda } from './hooks/useAgenda';
 import { useNotebook } from './hooks/useNotebook';
+import { useStory } from './hooks/useStory';
 import { getNyParts } from './lib/time';
 import './App.css';
 
 /*
- * v30: Manuel OS = Agenda + Notes. Daily checklist, streaks and progress
- * tracking live in the separate Transform app.
+ * v31: Agenda + Notes, plus daily reverse journaling (Tomorrow's story).
+ * Weekly journaling is not in this version. Checklist/streaks stay in Transform.
  */
 const NAV = [
   { id: 'agenda', label: 'Agenda', icon: '☰' },
@@ -42,12 +44,18 @@ export default function App() {
   const todayKey = useTodayKey();
   const notebook = useNotebook();
   const agenda = useAgenda(todayKey);
+  const story = useStory(todayKey);
   const [tab, setTab] = useState('agenda');
   const [focusComposer, setFocusComposer] = useState(false);
+  const [storyOpen, setStoryOpen] = useState(false);
 
   useEffect(() => {
     if (tab !== 'agenda') setFocusComposer(false);
   }, [tab]);
+
+  useEffect(() => {
+    if (storyOpen) setFocusComposer(false);
+  }, [storyOpen]);
 
   return (
     <div className={`mos-shell tab-${tab}`}>
@@ -72,12 +80,18 @@ export default function App() {
               setPeriod={agenda.setPeriod}
               setOrders={agenda.setOrders}
               focusComposer={focusComposer}
+              story={story}
+              onOpenStory={() => setStoryOpen(true)}
             />
           )}
         </main>
       </div>
 
-      <nav className="bottom-nav tabs-2 tiimo-nav" aria-label="Main">
+      {storyOpen ? (
+        <StoryView key={todayKey} story={story} onClose={() => setStoryOpen(false)} />
+      ) : null}
+
+      <nav className={`bottom-nav tabs-2 tiimo-nav ${storyOpen ? 'is-hidden' : ''}`} aria-label="Main" hidden={storyOpen}>
         {NAV.map((n) => (
           <button
             key={n.id}

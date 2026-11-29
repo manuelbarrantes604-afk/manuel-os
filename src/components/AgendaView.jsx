@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import FocusMode from './FocusMode';
+import { StoryChip, TodayStoryCard } from './StoryView';
 import { loadFocus, saveFocus } from '../lib/focusStore';
 import { formatAgendaDayParts, rollingStrip } from '../lib/time';
 import { addDays, byOrder, monthLabel } from '../hooks/useAgenda';
@@ -735,6 +736,8 @@ export default function AgendaView({
   setPeriod,
   setOrders,
   focusComposer,
+  story,
+  onOpenStory,
 }) {
   const [mode, setMode] = useState('day');
   const [selectedDay, setSelectedDay] = useState(todayKey);
@@ -1265,7 +1268,11 @@ export default function AgendaView({
   return (
     <div className="view agenda-view notes-view tiimo-agenda">
       <header className="tiimo-topbar">
-        <span />
+        {onOpenStory ? (
+          <StoryChip invite={Boolean(story?.invite)} onClick={onOpenStory} />
+        ) : (
+          <span />
+        )}
         <button
           type="button"
           className="tiimo-add-btn"
@@ -1411,6 +1418,10 @@ export default function AgendaView({
         <p className="tiimo-overdue-hint">{counts.overdue} overdue</p>
       ) : null}
 
+      {mode === 'day' && selectedDay === todayKey && story?.showMorningCard ? (
+        <TodayStoryCard entry={story.todayEntry} onDismiss={story.dismissToday} />
+      ) : null}
+
       {mode === 'day' ? (
         <div className="tiimo-periods">
           {PERIODS.map((p) => (
@@ -1526,7 +1537,7 @@ export default function AgendaView({
       ) : null}
 
       <footer className="mos-footer">
-        <p>Manuel OS · local · v30</p>
+        <p>Manuel OS · local · v31</p>
       </footer>
 
       {focusItem ? (
