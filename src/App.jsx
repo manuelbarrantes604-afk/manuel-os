@@ -9,8 +9,8 @@ import { getNyParts } from './lib/time';
 import './App.css';
 
 /*
- * v31: Agenda + Notes, plus daily reverse journaling (Tomorrow's story).
- * Weekly journaling is not in this version. Checklist/streaks stay in Transform.
+ * v32: weekday morning "Book: Mad" on the Agenda (Mon–Fri, 2026-12-04–2027-03-31).
+ * Daily reverse journaling remains from v31. Checklist/streaks stay in Transform.
  */
 const NAV = [
   { id: 'agenda', label: 'Agenda', icon: '☰' },

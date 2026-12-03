@@ -5,6 +5,7 @@ import {
   FOLLOWUPS_LEGACY_KEY,
 } from '../data/agendaSeed';
 import { weekStripFor } from '../lib/time';
+import { applyBookMadSeed } from '../lib/bookMadSeed';
 
 function uid() {
   return `ag-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -60,7 +61,12 @@ export function byOrder(a, b) {
 }
 
 function loadItems() {
-  return ensureOrder(loadItemsRaw());
+  const loaded = loadItemsRaw();
+  const persistAgenda = (next) => {
+    localStorage.setItem(AGENDA_STORAGE_KEY, JSON.stringify(next));
+  };
+  const { items } = applyBookMadSeed(loaded, localStorage, persistAgenda);
+  return ensureOrder(items);
 }
 
 function loadItemsRaw() {

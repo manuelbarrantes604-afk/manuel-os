@@ -988,7 +988,7 @@ export default function NotesView({ notebook }) {
 
       {!wide && showFolders ? (
         <footer className="mos-footer">
-          <p>Manuel OS · local · v31</p>
+          <p>Manuel OS · local · v32</p>
         </footer>
       ) : null}
 
