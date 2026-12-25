@@ -465,6 +465,7 @@ function DayStrip({
   const scrollRaf = useRef(0);
   const extending = useRef(false);
   const didInit = useRef(false);
+  const suppressClick = useRef(false);
 
   const scrollDayToLeft = (key, behavior = 'auto') => {
     const el = scrollerRef.current;
@@ -523,6 +524,99 @@ function DayStrip({
     if (scrollRaf.current) cancelAnimationFrame(scrollRaf.current);
   }, []);
 
+
+  // v34: a finger swipe follows the finger, then settles exactly one day
+  // from where the gesture started. Week arrows still jump seven days.
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return undefined;
+
+    let startX = 0;
+    let startY = 0;
+    let startScroll = 0;
+    let startIndex = 0;
+    let tracking = false;
+    let horizontal = false;
+
+    const nodes = () => [...el.querySelectorAll('[data-day]')];
+    const nearestIndex = () => {
+      const list = nodes();
+      if (!list.length) return 0;
+      const left = el.scrollLeft;
+      let best = 0;
+      let bestDist = Infinity;
+      list.forEach((node, i) => {
+        const dist = Math.abs(dayOffsetLeft(el, node) - left);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = i;
+        }
+      });
+      return best;
+    };
+    const scrollToIndex = (index, behavior) => {
+      const list = nodes();
+      if (!list.length) return;
+      const clamped = Math.max(0, Math.min(list.length - 1, index));
+      const left = Math.max(0, dayOffsetLeft(el, list[clamped]));
+      if (behavior === 'smooth') el.scrollTo({ left, behavior: 'smooth' });
+      else el.scrollLeft = left;
+    };
+
+    const onStart = (e) => {
+      if (!e.touches || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      startX = t.clientX;
+      startY = t.clientY;
+      startScroll = el.scrollLeft;
+      startIndex = nearestIndex();
+      tracking = true;
+      horizontal = false;
+      suppressClick.current = false;
+    };
+    const onMove = (e) => {
+      if (!tracking || !e.touches || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - startX;
+      const dy = t.clientY - startY;
+      if (!horizontal) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        if (Math.abs(dx) <= Math.abs(dy) * 1.1) {
+          tracking = false;
+          return;
+        }
+        horizontal = true;
+      }
+      if (e.cancelable) e.preventDefault();
+      el.scrollLeft = startScroll - dx;
+    };
+    const onEnd = (e) => {
+      if (!tracking) return;
+      const wasHorizontal = horizontal;
+      tracking = false;
+      horizontal = false;
+      if (!wasHorizontal) return;
+      const t = e.changedTouches && e.changedTouches[0];
+      const dx = t ? t.clientX - startX : 0;
+      let target = startIndex;
+      if (dx <= -28) target = startIndex + 1;
+      else if (dx >= 28) target = startIndex - 1;
+      if (Math.abs(dx) > 8) suppressClick.current = true;
+      scrollToIndex(target, 'smooth');
+    };
+
+    el.addEventListener('touchstart', onStart, { passive: true });
+    el.addEventListener('touchmove', onMove, { passive: false });
+    el.addEventListener('touchend', onEnd, { passive: true });
+    el.addEventListener('touchcancel', onEnd, { passive: true });
+    return () => {
+      el.removeEventListener('touchstart', onStart);
+      el.removeEventListener('touchmove', onMove);
+      el.removeEventListener('touchend', onEnd);
+      el.removeEventListener('touchcancel', onEnd);
+    };
+  }, []);
+
   const onScroll = () => {
     if (scrollRaf.current) cancelAnimationFrame(scrollRaf.current);
     scrollRaf.current = requestAnimationFrame(() => {
@@ -555,6 +649,12 @@ function DayStrip({
       role="tablist"
       aria-label={emphasize ? 'Pick a day to move' : 'Days'}
       onScroll={onScroll}
+      onClickCapture={(e) => {
+        if (!suppressClick.current) return;
+        suppressClick.current = false;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
     >
       {days.map((d) => {
         const active = d.key === selectedDay;
@@ -1728,7 +1828,7 @@ export default function AgendaView({
       ) : null}
 
       <footer className="mos-footer">
-        <p>Manuel OS · local · v33</p>
+        <p>Manuel OS · local · v34</p>
       </footer>
 
       {focusItem ? (

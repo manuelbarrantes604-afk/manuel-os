@@ -6962,7 +6962,7 @@
   overflow-x: auto;
   overflow-y: hidden;
   gap: 4px;
-  scroll-snap-type: x proximity;
+  scroll-snap-type: x mandatory;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
@@ -6978,5 +6978,11 @@
   flex: 0 0 calc((100% - 24px) / 7);
   width: calc((100% - 24px) / 7);
   scroll-snap-align: start;
+  scroll-snap-stop: always;
   touch-action: pan-x;
+}
+
+/* ========== v34: one day per swipe ========== */
+.tiimo-week-strip.v33 {
+  scroll-snap-type: x mandatory;
 }
