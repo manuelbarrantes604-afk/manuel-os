@@ -9,6 +9,7 @@ import { getNyParts } from './lib/time';
 import './App.css';
 
 /*
+ * v33: swipeable continuous Agenda date strip; today stays leftmost on open.
  * v32: weekday morning "Book: Mad" on the Agenda (Mon–Fri, 2026-12-04–2027-03-31).
  * Daily reverse journaling remains from v31. Checklist/streaks stay in Transform.
  */

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import FocusMode from './FocusMode';
 import { StoryChip, TodayStoryCard } from './StoryView';
@@ -409,43 +409,154 @@ function MicButton({ listening, onToggle, supported }) {
   );
 }
 
+const STRIP_PAST_DAYS = 45;
+const STRIP_FUTURE_DAYS = 180;
+const STRIP_EXTEND_BY = 30;
+
+function daysBetween(fromKey, toKey) {
+  const [y1, m1, d1] = fromKey.split('-').map(Number);
+  const [y2, m2, d2] = toKey.split('-').map(Number);
+  const a = Date.UTC(y1, m1 - 1, d1, 12);
+  const b = Date.UTC(y2, m2 - 1, d2, 12);
+  return Math.round((b - a) / 86400000);
+}
+
+function stripDays(startKey, endKey, todayKey) {
+  const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const days = [];
+  let key = startKey;
+  let guard = 0;
+  while (key <= endKey && guard < 800) {
+    const [y, m, d] = key.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d, 12));
+    days.push({
+      key,
+      dow: names[dt.getUTCDay()],
+      today: key === todayKey,
+      past: key < todayKey,
+    });
+    key = addDays(key, 1);
+    guard += 1;
+  }
+  return days;
+}
+
+function dayOffsetLeft(scroller, dayEl) {
+  return dayEl.getBoundingClientRect().left - scroller.getBoundingClientRect().left + scroller.scrollLeft;
+}
+
 function DayStrip({
-  week,
+  days,
+  rangeStart,
   selectedDay,
   todayKey,
   itemsForDate,
   onSelectDay,
   onDropDay,
   emphasize,
-  onPrev,
-  onNext,
+  scrollRequest,
+  onVisibleStart,
+  onNearStart,
+  onNearEnd,
 }) {
   const [dragOver, setDragOver] = useState(null);
-  const swipe = useRef(null);
+  const scrollerRef = useRef(null);
+  const prevRangeStart = useRef(rangeStart);
+  const scrollRaf = useRef(0);
+  const extending = useRef(false);
+  const didInit = useRef(false);
+
+  const scrollDayToLeft = (key, behavior = 'auto') => {
+    const el = scrollerRef.current;
+    if (!el || !key) return;
+    const dayEl = el.querySelector(`[data-day="${key}"]`);
+    if (!dayEl) return;
+    const left = Math.max(0, dayOffsetLeft(el, dayEl));
+    if (behavior === 'smooth') el.scrollTo({ left, behavior: 'smooth' });
+    else el.scrollLeft = left;
+  };
+
+  const leftmostKey = () => {
+    const el = scrollerRef.current;
+    if (!el) return null;
+    const nodes = [...el.querySelectorAll('[data-day]')];
+    if (!nodes.length) return null;
+    const left = el.scrollLeft;
+    let best = nodes[0];
+    let bestDist = Infinity;
+    for (const node of nodes) {
+      const dist = Math.abs(dayOffsetLeft(el, node) - left);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = node;
+      }
+    }
+    return best.getAttribute('data-day');
+  };
+
+  // Keep the same days under the finger when older days are prepended.
+  useLayoutEffect(() => {
+    const el = scrollerRef.current;
+    const prev = prevRangeStart.current;
+    prevRangeStart.current = rangeStart;
+    if (!el || !prev || rangeStart >= prev) return;
+    const added = daysBetween(rangeStart, prev);
+    const sample = el.querySelector('[data-day]');
+    if (!sample || added <= 0) return;
+    const gap = 4;
+    const step = sample.getBoundingClientRect().width + gap;
+    el.scrollLeft += added * step;
+  }, [rangeStart, days.length]);
+
+  // Open / Today / week arrows / month pick: put the requested day on the left.
+  useLayoutEffect(() => {
+    if (!scrollRequest?.key) return;
+    const behavior = didInit.current ? scrollRequest.behavior || 'smooth' : 'auto';
+    didInit.current = true;
+    scrollDayToLeft(scrollRequest.key, behavior);
+    const id = requestAnimationFrame(() => scrollDayToLeft(scrollRequest.key, behavior === 'smooth' ? 'smooth' : 'auto'));
+    return () => cancelAnimationFrame(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scrollRequest?.nonce]);
+
+  useEffect(() => () => {
+    if (scrollRaf.current) cancelAnimationFrame(scrollRaf.current);
+  }, []);
+
+  const onScroll = () => {
+    if (scrollRaf.current) cancelAnimationFrame(scrollRaf.current);
+    scrollRaf.current = requestAnimationFrame(() => {
+      const el = scrollerRef.current;
+      if (!el) return;
+      const key = leftmostKey();
+      if (key) onVisibleStart?.(key);
+      const sample = el.querySelector('[data-day]');
+      const step = sample ? sample.getBoundingClientRect().width + 4 : 48;
+      if (el.scrollLeft < step * 6 && !extending.current) {
+        extending.current = true;
+        onNearStart?.();
+        setTimeout(() => {
+          extending.current = false;
+        }, 250);
+      } else if (el.scrollWidth - el.clientWidth - el.scrollLeft < step * 6 && !extending.current) {
+        extending.current = true;
+        onNearEnd?.();
+        setTimeout(() => {
+          extending.current = false;
+        }, 250);
+      }
+    });
+  };
 
   return (
     <div
-      className={`tiimo-week-strip v25 ${emphasize ? 'move-ready' : ''}`}
+      ref={scrollerRef}
+      className={`tiimo-week-strip v25 v33 ${emphasize ? 'move-ready' : ''}`}
       role="tablist"
-      aria-label={emphasize ? 'Pick a day to move' : 'Week'}
-      onTouchStart={(e) => {
-        const t = e.touches[0];
-        swipe.current = { x: t.clientX, y: t.clientY };
-      }}
-      onTouchEnd={(e) => {
-        const o = swipe.current;
-        swipe.current = null;
-        if (!o) return;
-        const t = e.changedTouches[0];
-        const dx = t.clientX - o.x;
-        const dy = t.clientY - o.y;
-        if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-          if (dx < 0) onNext?.();
-          else onPrev?.();
-        }
-      }}
+      aria-label={emphasize ? 'Pick a day to move' : 'Days'}
+      onScroll={onScroll}
     >
-      {week.map((d) => {
+      {days.map((d) => {
         const active = d.key === selectedDay;
         const n = (itemsForDate(d.key) || []).filter((i) => !i.done).length;
         const letter = d.dow.charAt(0);
@@ -455,6 +566,7 @@ function DayStrip({
             key={d.key}
             type="button"
             role="tab"
+            data-day={d.key}
             aria-selected={active}
             className={`tiimo-week-day ${active ? 'active' : ''} ${d.key === todayKey ? 'is-today' : ''} ${d.key < todayKey ? 'past' : ''} ${dropLit ? 'drop-lit' : ''}`}
             aria-label={`${d.dow} ${Number(d.key.slice(5, 7))}/${Number(d.key.slice(8))}${d.key === todayKey ? ', today' : ''}${n ? `, ${n} open` : ''}`}
@@ -743,6 +855,17 @@ export default function AgendaView({
   const [selectedDay, setSelectedDay] = useState(todayKey);
   const [anchorKey, setAnchorKey] = useState(todayKey);
   const [stripStart, setStripStart] = useState(todayKey);
+  const [rangeStart, setRangeStart] = useState(() => addDays(todayKey, -STRIP_PAST_DAYS));
+  const [rangeEnd, setRangeEnd] = useState(() => addDays(todayKey, STRIP_FUTURE_DAYS));
+  const [headerDay, setHeaderDay] = useState(todayKey);
+  const [scrollRequest, setScrollRequest] = useState(() => ({
+    key: todayKey,
+    behavior: 'auto',
+    nonce: 1,
+  }));
+  const stripStartRef = useRef(todayKey);
+  const rangeStartRef = useRef(addDays(todayKey, -STRIP_PAST_DAYS));
+  const rangeEndRef = useRef(addDays(todayKey, STRIP_FUTURE_DAYS));
   const [title, setTitle] = useState('');
   const [composePeriod, setComposePeriod] = useState('afternoon');
   const [composerOpen, setComposerOpen] = useState(false);
@@ -778,8 +901,12 @@ export default function AgendaView({
     redoRef.current = redoStack;
   }, [redoStack]);
 
-  // v25: the strip starts on the day being opened (today first, then forward).
+  // v25/v33: today is the leftmost visible day on open; the strip itself is continuous.
   const week = useMemo(() => rollingStrip(stripStart, todayKey), [stripStart, todayKey]);
+  const stripDayList = useMemo(
+    () => stripDays(rangeStart, rangeEnd, todayKey),
+    [rangeStart, rangeEnd, todayKey],
+  );
   const monthYm = useMemo(() => anchorKey.slice(0, 7), [anchorKey]);
   const monthTitle = useMemo(() => monthLabel(monthYm), [monthYm]);
   const grid = useMemo(() => monthGrid(monthYm), [monthYm]);
@@ -789,19 +916,55 @@ export default function AgendaView({
   };
   const lookup = (id) => getItem?.(id) || cacheRef.current.get(id) || null;
 
+  const requestStripScroll = (key, behavior = 'smooth') => {
+    setScrollRequest((prev) => ({
+      key,
+      behavior,
+      nonce: (prev?.nonce || 0) + 1,
+    }));
+  };
+
+  const ensureDayInRange = (key) => {
+    if (key < rangeStartRef.current) {
+      const next = addDays(key, -7);
+      rangeStartRef.current = next;
+      setRangeStart(next);
+    }
+    if (key > rangeEndRef.current) {
+      const next = addDays(key, 14);
+      rangeEndRef.current = next;
+      setRangeEnd(next);
+    }
+  };
+
   useEffect(() => {
     setSelectedDay(todayKey);
     setAnchorKey(todayKey);
     setStripStart(todayKey);
+    stripStartRef.current = todayKey;
+    setHeaderDay(todayKey);
+    const start = addDays(todayKey, -STRIP_PAST_DAYS);
+    const end = addDays(todayKey, STRIP_FUTURE_DAYS);
+    rangeStartRef.current = start;
+    rangeEndRef.current = end;
+    setRangeStart(start);
+    setRangeEnd(end);
+    requestStripScroll(todayKey, 'auto');
   }, [todayKey]);
 
-  // If the selected day leaves the visible 7-day window (undo, month pick,
-  // move), re-anchor the strip so that day is first on the left.
+  // If selection jumps to a day that isn't on screen (undo, move), bring it
+  // to the left. Do not do this while the user is only scrolling the strip.
   useEffect(() => {
-    if (selectedDay < stripStart || selectedDay > addDays(stripStart, 6)) {
+    const left = stripStartRef.current;
+    if (selectedDay < left || selectedDay > addDays(left, 6)) {
+      ensureDayInRange(selectedDay);
       setStripStart(selectedDay);
+      stripStartRef.current = selectedDay;
+      setHeaderDay(selectedDay);
+      requestStripScroll(selectedDay, 'smooth');
     }
-  }, [selectedDay, stripStart]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedDay]);
 
   useEffect(() => {
     if (focusComposer) {
@@ -1140,10 +1303,14 @@ export default function AgendaView({
   };
 
   const jumpWeek = (delta) => {
-    const next = addDays(stripStart, delta * 7);
+    const next = addDays(stripStartRef.current, delta * 7);
+    ensureDayInRange(next);
     setStripStart(next);
+    stripStartRef.current = next;
     setAnchorKey(next);
     setSelectedDay(next);
+    setHeaderDay(next);
+    requestStripScroll(next, 'smooth');
   };
 
   const jumpMonth = (delta) => {
@@ -1169,6 +1336,9 @@ export default function AgendaView({
     setSelectedDay(todayKey);
     setAnchorKey(todayKey);
     setStripStart(todayKey);
+    stripStartRef.current = todayKey;
+    setHeaderDay(todayKey);
+    requestStripScroll(todayKey, 'smooth');
   };
 
   const toggleMic = () => {
@@ -1294,7 +1464,7 @@ export default function AgendaView({
           }}
           aria-label="Open month"
         >
-          {monthAbbrev(selectedDay)} <span aria-hidden="true">›</span>
+          {monthAbbrev(headerDay)} <span aria-hidden="true">›</span>
         </button>
       </div>
 
@@ -1393,18 +1563,35 @@ export default function AgendaView({
 
       {mode !== 'month' ? (
         <DayStrip
-          week={week}
-          onPrev={() => jumpWeek(-1)}
-          onNext={() => jumpWeek(1)}
+          days={stripDayList}
+          rangeStart={rangeStart}
+          scrollRequest={scrollRequest}
           selectedDay={selectedDay}
           todayKey={todayKey}
           itemsForDate={itemsForDate}
           onSelectDay={(dayKey) => {
             onSelectDay(dayKey);
+            setHeaderDay(dayKey);
             if (mode === 'week') setMode('day');
           }}
           onDropDay={(id, dayKey) => applyMove(id, dayKey)}
           emphasize={Boolean(movingId)}
+          onVisibleStart={(key) => {
+            if (!key || key === stripStartRef.current) return;
+            stripStartRef.current = key;
+            setStripStart(key);
+            setHeaderDay(key);
+          }}
+          onNearStart={() => {
+            const next = addDays(rangeStartRef.current, -STRIP_EXTEND_BY);
+            rangeStartRef.current = next;
+            setRangeStart(next);
+          }}
+          onNearEnd={() => {
+            const next = addDays(rangeEndRef.current, STRIP_EXTEND_BY);
+            rangeEndRef.current = next;
+            setRangeEnd(next);
+          }}
         />
       ) : null}
 
@@ -1522,6 +1709,10 @@ export default function AgendaView({
                     setSelectedDay(cell.key);
                     setAnchorKey(cell.key);
                     setStripStart(cell.key);
+                    stripStartRef.current = cell.key;
+                    setHeaderDay(cell.key);
+                    ensureDayInRange(cell.key);
+                    requestStripScroll(cell.key, 'smooth');
                     setMode('day');
                   }}
                   aria-label={`${cell.key}${open ? `, ${open} notes` : ''}`}
@@ -1537,7 +1728,7 @@ export default function AgendaView({
       ) : null}
 
       <footer className="mos-footer">
-        <p>Manuel OS · local · v32</p>
+        <p>Manuel OS · local · v33</p>
       </footer>
 
       {focusItem ? (
